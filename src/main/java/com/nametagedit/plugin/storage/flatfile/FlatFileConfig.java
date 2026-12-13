@@ -42,11 +42,11 @@ public class FlatFileConfig implements AbstractConfig {
         playersFile = new File(plugin.getDataFolder(), "players.yml");
         players = Utils.getConfig(playersFile, "players.yml", plugin);
         loadGroups();
-        loadPlayers();
 
         new BukkitRunnable() {
             @Override
             public void run() {
+                loadPlayers();
                 handler.applyTags();
             }
         }.runTask(plugin);
@@ -71,6 +71,7 @@ public class FlatFileConfig implements AbstractConfig {
 
     @Override
     public void load(Player player, boolean loggedIn) {
+        if (player == null || !player.isOnline()) return;
         loadPlayerTag(player);
         plugin.getHandler().applyTagToPlayer(player, loggedIn);
     }
@@ -173,10 +174,13 @@ public class FlatFileConfig implements AbstractConfig {
     }
 
     private void loadPlayerTag(Player player) {
+        if (players == null) return;
         PlayerData data = PlayerData.fromFile(player.getUniqueId().toString(), players);
         if (data != null) {
             data.setName(player.getName());
             handler.storePlayerData(player.getUniqueId(), data);
+        } else {
+            handler.removePlayerData(player.getUniqueId());
         }
     }
 
@@ -188,14 +192,16 @@ public class FlatFileConfig implements AbstractConfig {
 
     private void loadGroups() {
         List<GroupData> groupData = new ArrayList<>();
-        for (String groupName : groups.getConfigurationSection("Groups").getKeys(false)) {
-            GroupData data = new GroupData();
-            data.setGroupName(groupName);
-            data.setPermission(groups.getString("Groups." + groupName + ".Permission", "nte.default"));
-            data.setPrefix(groups.getString("Groups." + groupName + ".Prefix", ""));
-            data.setSuffix(groups.getString("Groups." + groupName + ".Suffix", ""));
-            data.setSortPriority(groups.getInt("Groups." + groupName + ".SortPriority", -1));
-            groupData.add(data);
+        if (groups != null && groups.getConfigurationSection("Groups") != null) {
+            for (String groupName : groups.getConfigurationSection("Groups").getKeys(false)) {
+                GroupData data = new GroupData();
+                data.setGroupName(groupName);
+                data.setPermission(groups.getString("Groups." + groupName + ".Permission", "nte.default"));
+                data.setPrefix(groups.getString("Groups." + groupName + ".Prefix", ""));
+                data.setSuffix(groups.getString("Groups." + groupName + ".Suffix", ""));
+                data.setSortPriority(groups.getInt("Groups." + groupName + ".SortPriority", -1));
+                groupData.add(data);
+            }
         }
 
         handler.assignGroupData(groupData);

@@ -15,7 +15,6 @@ import com.nametagedit.plugin.utils.Utils;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
-import me.clip.placeholderapi.PlaceholderAPIPlugin;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.command.CommandSender;
@@ -48,6 +47,7 @@ public class NametagHandler implements Listener {
     private boolean tabListEnabled;
     private boolean longNametagsEnabled;
     private boolean refreshTagOnWorldChange;
+    private boolean metricsInitialized;
 
     private BukkitTask clearEmptyTeamTask;
     private BukkitTask refreshNametagTask;
@@ -110,8 +110,10 @@ public class NametagHandler implements Listener {
             Configuration newConfig = new Configuration(file);
             newConfig.reload(true);
 
-            for (String key : oldConfig.getKeys(false)) {
-                if (newConfig.contains(key)) {
+            // Copy only leaf values so new default sub-keys are preserved and
+            // Bukkit ConfigurationSection native comments are never copied over.
+            for (String key : oldConfig.getKeys(true)) {
+                if (!oldConfig.isConfigurationSection(key) && newConfig.contains(key) && !newConfig.isConfigurationSection(key)) {
                     newConfig.set(key, oldConfig.get(key));
                 }
             }
@@ -126,6 +128,7 @@ public class NametagHandler implements Listener {
      */
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
+        removePlayerData(event.getPlayer().getUniqueId());
         nametagManager.reset(event.getPlayer().getName());
     }
 
@@ -140,9 +143,27 @@ public class NametagHandler implements Listener {
         new BukkitRunnable() {
             @Override
             public void run() {
-                abstractConfig.load(player, true);
+                if (player.isOnline()) {
+                    abstractConfig.load(player, true);
+                }
             }
         }.runTaskLaterAsynchronously(plugin, 1);
+
+        // Re-check rank/permissions/placeholders shortly after join in case permission plugins,
+        // proxy/database sync (e.g. LuckPerms/Velocity), or PlaceholderAPI finish slightly later.
+        scheduleDelayedTagRefresh(player, 20L);
+        scheduleDelayedTagRefresh(player, 60L);
+    }
+
+    private void scheduleDelayedTagRefresh(final Player player, long delayTicks) {
+        new BukkitRunnable() {
+            @Override
+            public void run() {
+                if (player.isOnline()) {
+                    applyTagToPlayer(player, false);
+                }
+            }
+        }.runTaskLater(plugin, delayTicks);
     }
 
     /**
@@ -319,6 +340,29 @@ public class NametagHandler implements Listener {
         abstractConfig.reload();
     }
 
+    public void shutdown() {
+        if (clearEmptyTeamTask != null) {
+            clearEmptyTeamTask.cancel();
+            clearEmptyTeamTask = null;
+        }
+        if (refreshNametagTask != null) {
+            refreshNametagTask.cancel();
+            refreshNametagTask = null;
+        }
+        if (abstractConfig != null) {
+            abstractConfig.shutdown();
+        }
+    }
+
+    private boolean isSpigotServer() {
+        try {
+            Class.forName("org.spigotmc.SpigotConfig");
+            return true;
+        } catch (ClassNotFoundException e) {
+            return false;
+        }
+    }
+
     private void applyConfig() {
         this.debug = config.getBoolean("Debug");
         this.tabListEnabled = config.getBoolean("Tablist.Enabled");
@@ -326,9 +370,10 @@ public class NametagHandler implements Listener {
         this.refreshTagOnWorldChange = config.getBoolean("RefreshTagOnWorldChange");
         DISABLE_PUSH_ALL_TAGS = config.getBoolean("DisablePush");
 
-        if (config.getBoolean("MetricsEnabled")) {
+        if (!metricsInitialized && config.getBoolean("MetricsEnabled")) {
+            metricsInitialized = true;
             Metrics m = new Metrics(NametagEdit.getPlugin(NametagEdit.class));
-            m.addCustomChart(new Metrics.SimplePie("using_spigot", () -> PlaceholderAPIPlugin.getServerVersion().isSpigot() ? "yes" : "no"));
+            m.addCustomChart(new Metrics.SimplePie("using_spigot", () -> isSpigotServer() ? "yes" : "no"));
         }
 
         clearEmptyTeamTask = createTask("ClearEmptyTeamsInterval", clearEmptyTeamTask, () -> Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "nte teams clear"));
@@ -360,16 +405,21 @@ public class NametagHandler implements Listener {
     }
 
     public void applyTagToPlayer(final Player player, final boolean loggedIn) {
-        // If on the primary thread, run async
-        if (Bukkit.isPrimaryThread()) {
+        if (player == null) return;
+
+        // Run permission checks, placeholder formatting, and team packet updates
+        // atomically on the primary thread to avoid async Bukkit API calls and race conditions.
+        if (!Bukkit.isPrimaryThread()) {
             new BukkitRunnable() {
                 @Override
                 public void run() {
                     applyTagToPlayer(player, loggedIn);
                 }
-            }.runTaskAsynchronously(plugin);
+            }.runTask(plugin);
             return;
         }
+
+        if (!player.isOnline()) return;
 
         INametag tempNametag = getPlayerData(player);
         if (tempNametag == null) {
@@ -384,29 +434,25 @@ public class NametagHandler implements Listener {
         if (tempNametag == null) return;
         plugin.debug("Applying " + (tempNametag.isPlayerTag() ? "PlayerTag" : "GroupTag") + " to " + player.getName());
 
-        final INametag nametag = tempNametag;
-        new BukkitRunnable() {
-            @Override
-            public void run() {
-                nametagManager.setNametag(player.getName(), formatWithPlaceholders(player, nametag.getPrefix(), true),
-                        formatWithPlaceholders(player, nametag.getSuffix(), true), nametag.getSortPriority());
-                // If the TabList is disabled...
-                if (!tabListEnabled) {
-                    // apply the default white username to the player.
-                    player.setPlayerListName(Utils.format("&f" + player.getPlayerListName()));
-                } else {
-                    if (longNametagsEnabled) {
-                        player.setPlayerListName(formatWithPlaceholders(player, nametag.getPrefix() + player.getName() + nametag.getSuffix(), false));
-                    } else {
-                        player.setPlayerListName(null);
-                    }
-                }
-
-                if (loggedIn) {
-                    Bukkit.getPluginManager().callEvent(new NametagFirstLoadedEvent(player, nametag));
-                }
+        nametagManager.setNametag(player.getName(), formatWithPlaceholders(player, tempNametag.getPrefix(), true),
+                formatWithPlaceholders(player, tempNametag.getSuffix(), true), tempNametag.getSortPriority());
+        // If the TabList is disabled...
+        if (!tabListEnabled) {
+            // Only apply default white username if another tablist plugin hasn't already formatted it.
+            if (player.getPlayerListName().equals(player.getName())) {
+                player.setPlayerListName(Utils.format("&f" + player.getName()));
             }
-        }.runTask(plugin);
+        } else {
+            if (longNametagsEnabled) {
+                player.setPlayerListName(formatWithPlaceholders(player, tempNametag.getPrefix() + player.getName() + tempNametag.getSuffix(), false));
+            } else {
+                player.setPlayerListName(null);
+            }
+        }
+
+        if (loggedIn) {
+            Bukkit.getPluginManager().callEvent(new NametagFirstLoadedEvent(player, tempNametag));
+        }
     }
 
     void clear(final CommandSender sender, final String player) {

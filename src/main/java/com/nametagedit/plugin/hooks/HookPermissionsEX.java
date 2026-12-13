@@ -6,6 +6,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
+import org.bukkit.scheduler.BukkitRunnable;
 import ru.tehkode.permissions.events.PermissionEntityEvent;
 
 @AllArgsConstructor
@@ -16,8 +17,15 @@ public class HookPermissionsEX implements Listener {
     @EventHandler
     public void onPermissionEntityEvent(PermissionEntityEvent event) {
         Player player = Bukkit.getPlayerExact(event.getEntity().getName());
-        if (player != null) {
-            handler.applyTagToPlayer(player, false);
+        if (player != null && handler.getPlugin().isEnabled()) {
+            new BukkitRunnable() {
+                @Override
+                public void run() {
+                    if (player.isOnline()) {
+                        handler.applyTagToPlayer(player, false);
+                    }
+                }
+            }.runTaskLater(handler.getPlugin(), 2L);
         }
     }
 

@@ -7,6 +7,7 @@ import lombok.Getter;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * This class represents a Scoreboard Team. It is used
@@ -16,7 +17,7 @@ import java.util.List;
 @Data
 public class FakeTeam {
 
-    @Getter private static final List<String> createdTeamsNames = new ArrayList<>();
+    @Getter private static final List<String> createdTeamsNames = new CopyOnWriteArrayList<>();
 
     // Because some networks use NametagEdit on multiple servers, we may have clashes
     // with the same Team names. The UNIQUE_ID ensures there will be no clashing.
@@ -28,37 +29,56 @@ public class FakeTeam {
     private String name;
     private String prefix;
     private String suffix;
+    private int sortPriority;
     private boolean visible = true;
 
     public FakeTeam(String prefix, String suffix, int sortPriority, boolean playerTag) {
         String generatedName = UNIQUE_ID + "_" + getNameFromInput(sortPriority) + ++ID + (playerTag ? "+P" : "");
-        while(createdTeamsNames.contains(generatedName)){
+        while (createdTeamsNames.contains(generatedName)) {
             generatedName = Utils.generateUUID() + "_" + getNameFromInput(sortPriority) + ++ID + (playerTag ? "+P" : "");
         }
         this.name = generatedName;
 
-        switch (VersionChecker.getBukkitVersion()) {
-            case v1_8_R1: case v1_8_R2: case v1_8_R3: case v1_9_R1: case v1_9_R2:
-            case v1_10_R1: case v1_11_R1: case v1_12_R1:
-                this.name = this.name.length() > 16 ? this.name.substring(0, 16) : this.name;
-            default:
-                this.name = this.name.length() > 256 ? this.name.substring(0, 256) : this.name;
+        VersionChecker.BukkitVersion bukkitVersion = VersionChecker.getBukkitVersion();
+        if (bukkitVersion != null) {
+            switch (bukkitVersion) {
+                case v1_8_R1: case v1_8_R2: case v1_8_R3: case v1_9_R1: case v1_9_R2:
+                case v1_10_R1: case v1_11_R1: case v1_12_R1:
+                    this.name = this.name.length() > 16 ? this.name.substring(0, 16) : this.name;
+                    break;
+                default:
+                    this.name = this.name.length() > 256 ? this.name.substring(0, 256) : this.name;
+                    break;
+            }
         }
 
         this.prefix = prefix;
         this.suffix = suffix;
+        this.sortPriority = sortPriority;
 
-        this.createdTeamsNames.add(this.name);
+        createdTeamsNames.add(this.name);
+    }
+
+    public static void removeCreatedTeamName(String teamName) {
+        if (teamName != null) {
+            createdTeamsNames.remove(teamName);
+        }
     }
 
     public void addMember(String player) {
-        if (!members.contains(player)) {
-            members.add(player);
+        synchronized (members) {
+            if (!members.contains(player)) {
+                members.add(player);
+            }
         }
     }
 
     public boolean isSimilar(String prefix, String suffix, boolean visible) {
         return this.prefix.equals(prefix) && this.suffix.equals(suffix) && this.visible == visible;
+    }
+
+    public boolean isSimilar(String prefix, String suffix, boolean visible, int sortPriority) {
+        return isSimilar(prefix, suffix, visible) && this.sortPriority == sortPriority;
     }
 
     /**

@@ -6,6 +6,7 @@ import org.anjocaido.groupmanager.events.GMUserEvent;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
+import org.bukkit.scheduler.BukkitRunnable;
 
 @AllArgsConstructor
 public class HookGroupManager implements Listener {
@@ -15,8 +16,15 @@ public class HookGroupManager implements Listener {
     @EventHandler
     public void onGMUserEvent(GMUserEvent event) {
         Player player = event.getUser().getBukkitPlayer();
-        if (player != null) {
-            handler.applyTagToPlayer(player, false);
+        if (player != null && handler.getPlugin().isEnabled()) {
+            new BukkitRunnable() {
+                @Override
+                public void run() {
+                    if (player.isOnline()) {
+                        handler.applyTagToPlayer(player, false);
+                    }
+                }
+            }.runTaskLater(handler.getPlugin(), 2L);
         }
     }
 

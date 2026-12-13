@@ -67,16 +67,25 @@ public class PacketWrapper {
 
                     if (!color.isEmpty()) {
                         colorCode = color.substring(color.length() - 1);
-                        String chatColor = ChatColor.getByChar(colorCode).name();
+                        ChatColor byChar = ChatColor.getByChar(colorCode);
+                        if (byChar != null) {
+                            String chatColor = byChar.name();
 
-                        if (chatColor.equalsIgnoreCase("MAGIC"))
-                            chatColor = "OBFUSCATED";
+                            if (chatColor.equalsIgnoreCase("MAGIC"))
+                                chatColor = "OBFUSCATED";
 
-                        colorEnum = Enum.valueOf(typeEnumChatFormat, chatColor);
+                            colorEnum = Enum.valueOf(typeEnumChatFormat, chatColor);
+                        } else {
+                            colorCode = null;
+                        }
                     }
 
-                    if (colorCode != null)
-                        suffix = ChatColor.getByChar(colorCode) + suffix;
+                    if (colorCode != null) {
+                        ChatColor byChar = ChatColor.getByChar(colorCode);
+                        if (byChar != null) {
+                            suffix = byChar + suffix;
+                        }
+                    }
 
                     if (!PacketAccessor.isParamsVersion()) {
                         PacketAccessor.TEAM_COLOR.set(packet, colorEnum == null ? RESET_COLOR : colorEnum);
@@ -134,8 +143,8 @@ public class PacketWrapper {
             if (PacketAccessor.isParamsVersion()) {
                 // 1.17+ These null values are not allowed, this initializes them.
                 PacketAccessor.MEMBERS.set(packet, new ArrayList<>());
-                PacketAccessor.PUSH.set(packetParams, "");
-                PacketAccessor.VISIBILITY.set(packetParams, "");
+                PacketAccessor.PUSH.set(packetParams, "always");
+                PacketAccessor.VISIBILITY.set(packetParams, "always");
                 PacketAccessor.TEAM_COLOR.set(packetParams, RESET_COLOR);
             }
             if (NametagHandler.DISABLE_PUSH_ALL_TAGS && PacketAccessor.PUSH != null) {
@@ -155,7 +164,7 @@ public class PacketWrapper {
         try {
             if (PacketAccessor.isParamsVersion()) {
                 // 1.17+
-                PacketAccessor.PARAMS.set(packet, param == 0 ? Optional.ofNullable(packetParams) : Optional.empty());
+                PacketAccessor.PARAMS.set(packet, (param == 0 || param == 2) ? Optional.ofNullable(packetParams) : Optional.empty());
             }
         } catch (Exception e) {
             error = e.getMessage();

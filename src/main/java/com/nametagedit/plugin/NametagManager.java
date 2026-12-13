@@ -4,7 +4,6 @@ import com.nametagedit.plugin.api.data.FakeTeam;
 import com.nametagedit.plugin.packets.PacketWrapper;
 import lombok.AllArgsConstructor;
 import org.bukkit.Bukkit;
-import org.bukkit.OfflinePlayer;
 import org.bukkit.entity.Player;
 
 import java.util.ArrayList;
@@ -22,12 +21,14 @@ public class NametagManager {
     private final NametagEdit plugin;
 
     /**
-     * Gets the current team given a prefix and suffix
-     * If there is no team similar to this, then a new
-     * team is created.
+     * Gets the current team given a prefix, suffix, visibility, and sort priority.
+     * If there is no team similar to this, then a new team is created.
      */
-    private FakeTeam getFakeTeam(String prefix, String suffix, boolean visible) {
-        return TEAMS.values().stream().filter(fakeTeam -> fakeTeam.isSimilar(prefix, suffix, visible)).findFirst().orElse(null);
+    private FakeTeam getFakeTeam(String prefix, String suffix, boolean visible, int sortPriority) {
+        return TEAMS.values().stream()
+                .filter(fakeTeam -> fakeTeam.isSimilar(prefix, suffix, visible, sortPriority))
+                .findFirst()
+                .orElse(null);
     }
 
     /**
@@ -35,39 +36,34 @@ public class NametagManager {
      * we do NOT change that.
      */
     private void addPlayerToTeam(String player, String prefix, String suffix, int sortPriority, boolean playerTag, boolean visible) {
-        FakeTeam previous = getFakeTeam(player);
+        Player adding = Bukkit.getPlayerExact(player);
+        String resolvedName = adding != null ? adding.getName() : player;
 
-        if (previous != null && previous.isSimilar(prefix, suffix, visible)) {
-            plugin.debug(player + " already belongs to a similar team (" + previous.getName() + ")");
+        FakeTeam previous = getFakeTeam(resolvedName);
+
+        if (previous != null && previous.isSimilar(prefix, suffix, visible, sortPriority)) {
+            plugin.debug(resolvedName + " already belongs to a similar team (" + previous.getName() + ")");
             return;
         }
 
-        reset(player);
+        reset(resolvedName);
 
-        FakeTeam joining = getFakeTeam(prefix, suffix, visible);
+        FakeTeam joining = getFakeTeam(prefix, suffix, visible, sortPriority);
         if (joining != null) {
-            joining.addMember(player);
-            plugin.debug("Using existing team for " + player);
+            joining.addMember(resolvedName);
+            addPlayerToTeamPackets(joining, resolvedName);
+            plugin.debug("Using existing team for " + resolvedName);
         } else {
             joining = new FakeTeam(prefix, suffix, sortPriority, playerTag);
             joining.setVisible(visible);
-            joining.addMember(player);
+            joining.addMember(resolvedName);
             TEAMS.put(joining.getName(), joining);
             addTeamPackets(joining);
             plugin.debug("Created FakeTeam " + joining.getName() + ". Size: " + TEAMS.size());
         }
 
-        Player adding = Bukkit.getPlayerExact(player);
-        if (adding != null) {
-            addPlayerToTeamPackets(joining, adding.getName());
-            cache(adding.getName(), joining);
-        } else {
-            OfflinePlayer offlinePlayer = Bukkit.getOfflinePlayer(player);
-            addPlayerToTeamPackets(joining, offlinePlayer.getName());
-            cache(offlinePlayer.getName(), joining);
-        }
-
-        plugin.debug(player + " has been added to team " + joining.getName());
+        cache(resolvedName, joining);
+        plugin.debug(resolvedName + " has been added to team " + joining.getName());
     }
 
     public FakeTeam reset(String player) {
@@ -75,20 +71,25 @@ public class NametagManager {
     }
 
     private FakeTeam reset(String player, FakeTeam fakeTeam) {
-        if (fakeTeam != null && fakeTeam.getMembers().remove(player)) {
-            boolean delete;
-            Player removing = Bukkit.getPlayerExact(player);
-            if (removing != null) {
-                delete = removePlayerFromTeamPackets(fakeTeam, removing.getName());
-            } else {
-                OfflinePlayer toRemoveOffline = Bukkit.getOfflinePlayer(player);
-                delete = removePlayerFromTeamPackets(fakeTeam, toRemoveOffline.getName());
-            }
+        if (fakeTeam == null) {
+            return null;
+        }
 
-            plugin.debug(player + " was removed from " + fakeTeam.getName());
+        boolean removed;
+        synchronized (fakeTeam.getMembers()) {
+            removed = fakeTeam.getMembers().remove(player);
+        }
+
+        if (removed) {
+            Player removing = Bukkit.getPlayerExact(player);
+            String resolvedName = removing != null ? removing.getName() : player;
+            boolean delete = removePlayerFromTeamPackets(fakeTeam, resolvedName);
+
+            plugin.debug(resolvedName + " was removed from " + fakeTeam.getName());
             if (delete) {
                 removeTeamPackets(fakeTeam);
                 TEAMS.remove(fakeTeam.getName());
+                FakeTeam.removeCreatedTeamName(fakeTeam.getName());
                 plugin.debug("FakeTeam " + fakeTeam.getName() + " has been deleted. Size: " + TEAMS.size());
             }
         }
@@ -132,14 +133,25 @@ public class NametagManager {
 
     void sendTeams(Player player) {
         for (FakeTeam fakeTeam : TEAMS.values()) {
-            new PacketWrapper(fakeTeam.getName(), fakeTeam.getPrefix(), fakeTeam.getSuffix(), 0, fakeTeam.getMembers(), fakeTeam.isVisible()).send(player);
+            List<String> membersSnapshot;
+            synchronized (fakeTeam.getMembers()) {
+                membersSnapshot = new ArrayList<>(fakeTeam.getMembers());
+            }
+            new PacketWrapper(fakeTeam.getName(), fakeTeam.getPrefix(), fakeTeam.getSuffix(), 0, membersSnapshot, fakeTeam.isVisible()).send(player);
         }
     }
 
     void reset() {
-        for (FakeTeam fakeTeam : TEAMS.values()) {
-            removePlayerFromTeamPackets(fakeTeam, fakeTeam.getMembers());
+        for (FakeTeam fakeTeam : new ArrayList<>(TEAMS.values())) {
+            List<String> membersSnapshot;
+            synchronized (fakeTeam.getMembers()) {
+                membersSnapshot = new ArrayList<>(fakeTeam.getMembers());
+            }
+            if (!membersSnapshot.isEmpty()) {
+                removePlayerFromTeamPackets(fakeTeam, membersSnapshot);
+            }
             removeTeamPackets(fakeTeam);
+            FakeTeam.removeCreatedTeamName(fakeTeam.getName());
         }
         CACHED_FAKE_TEAMS.clear();
         TEAMS.clear();
@@ -158,12 +170,18 @@ public class NametagManager {
 
     private boolean removePlayerFromTeamPackets(FakeTeam fakeTeam, List<String> players) {
         new PacketWrapper(fakeTeam.getName(), 4, players).send();
-        fakeTeam.getMembers().removeAll(players);
-        return fakeTeam.getMembers().isEmpty();
+        synchronized (fakeTeam.getMembers()) {
+            fakeTeam.getMembers().removeAll(players);
+            return fakeTeam.getMembers().isEmpty();
+        }
     }
 
     private void addTeamPackets(FakeTeam fakeTeam) {
-        new PacketWrapper(fakeTeam.getName(), fakeTeam.getPrefix(), fakeTeam.getSuffix(), 0, fakeTeam.getMembers(), fakeTeam.isVisible()).send();
+        List<String> membersSnapshot;
+        synchronized (fakeTeam.getMembers()) {
+            membersSnapshot = new ArrayList<>(fakeTeam.getMembers());
+        }
+        new PacketWrapper(fakeTeam.getName(), fakeTeam.getPrefix(), fakeTeam.getSuffix(), 0, membersSnapshot, fakeTeam.isVisible()).send();
     }
 
     private void addPlayerToTeamPackets(FakeTeam fakeTeam, String player) {

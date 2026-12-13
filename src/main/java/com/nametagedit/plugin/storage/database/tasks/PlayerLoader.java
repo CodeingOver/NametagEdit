@@ -71,7 +71,10 @@ public class PlayerLoader extends BukkitRunnable {
                             } else {
                                 data.setPrefix(prefix);
                                 data.setSuffix(suffix);
+                                data.setSortPriority(finalPriority);
                             }
+                        } else {
+                            handler.removePlayerData(uuid);
                         }
 
                         handler.applyTagToPlayer(player, loggedIn);

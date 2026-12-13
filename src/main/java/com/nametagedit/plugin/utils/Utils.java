@@ -4,7 +4,6 @@ import com.nametagedit.plugin.packets.VersionChecker;
 import org.apache.commons.lang.StringUtils;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
-import org.bukkit.World;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
@@ -72,13 +71,7 @@ public class Utils {
     }
 
     public static List<Player> getOnline() {
-        List<Player> list = new ArrayList<>();
-
-        for (World world : Bukkit.getWorlds()) {
-            list.addAll(world.getPlayers());
-        }
-
-        return Collections.unmodifiableList(list);
+        return Collections.unmodifiableList(new ArrayList<>(Bukkit.getOnlinePlayers()));
     }
 
     public static YamlConfiguration getConfig(File file) {
