@@ -1,0 +1,61 @@
+name: Build and Release JAR
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Build NametagEdit JAR
+        run: mvn clean package -B
+
+      - name: Prepare release JAR
+        id: meta
+        run: |
+          VERSION=$(tr -d '[:space:]' < version.txt)
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" != v* ]]; then
+            TAG="v${VERSION}"
+          fi
+          cp target/NametagEdit.jar "target/NametagEdit-${VERSION}.jar"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NametagEdit-${{ steps.meta.outputs.version }}
+          path: target/NametagEdit-${{ steps.meta.outputs.version }}.jar
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          VER="${{ steps.meta.outputs.version }}"
+          JAR="target/NametagEdit-${VER}.jar"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$JAR" --clobber
+          else
+            gh release create "$TAG" "$JAR" \
+              --title "NametagEdit ${TAG}" \
+              --notes "Release build of NametagEdit ${TAG} (Minecraft 1.8–1.20.4)."
+          fi
