@@ -27,6 +27,13 @@ Groups:
      SortPriority: 1
 }}}
 
+RGB colors are supported on Minecraft 1.16 and newer. Use either the standard format or an HTML-escaped form (including multiply escaped ampersands) in group and player prefix/suffix values:
+{{{
+'&#FF009B'
+'&amp;#FF009B'
+'&amp;amp;#FF009B'
+}}}
+
 === players.yml
 
 {{{
