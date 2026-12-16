@@ -47,6 +47,7 @@ public class Utils {
     public static String color(String text) {
         if (text == null) return "";
 
+        text = ColorCodeNormalizer.normalizeAmpersands(text);
         text = ChatColor.translateAlternateColorCodes('&', text);
 
         if (VersionChecker.canHex()) {
