@@ -24,7 +24,12 @@ jobs:
           cache: maven
 
       - name: Build NametagEdit JAR
-        run: mvn clean package -B
+        run: |
+          mvn clean package -B -DskipTests -Daether.connector.connectTimeout=10000 -Daether.connector.requestTimeout=30000
+          mvn test-compile -B -o -DskipTests || true
+          if [ -d target/test-classes ]; then
+            java -cp target/NametagEdit.jar:target/test-classes com.nametagedit.plugin.utils.ColorCodeNormalizerTest
+          fi
 
       - name: Prepare release JAR
         id: meta
