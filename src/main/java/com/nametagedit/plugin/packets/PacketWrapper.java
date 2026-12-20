@@ -16,28 +16,39 @@ public class PacketWrapper {
 
     public String error;
     private final int param;
-    private final Object packet = PacketAccessor.createPacket();
-    private final Object packetParams = PacketAccessor.createPacketParams();
+    private final Object packet;
+    private final Object packetParams;
+    private final List<Object> mojangPackets = new ArrayList<>();
 
     private static Method CraftChatMessage;
+    @SuppressWarnings("rawtypes")
     private static Class<? extends Enum> typeEnumChatFormat;
+    @SuppressWarnings("rawtypes")
     private static Enum RESET_COLOR;
 
     static {
         try {
-            if (!PacketAccessor.isLegacyVersion()) {
-                if (!PacketAccessor.isParamsVersion()) {
-                    typeEnumChatFormat = (Class<? extends Enum>) Class.forName("net.minecraft.server." + PacketAccessor.VERSION + ".EnumChatFormat");
+            if (PacketAccessor.INIT_ERROR == null && !PacketAccessor.isLegacyVersion()) {
+                if (PacketAccessor.isMojangMapped()) {
+                    typeEnumChatFormat = PacketAccessor.TEAM_COLOR_ENUM;
+                    RESET_COLOR = PacketAccessor.TEAM_RESET_COLOR;
                 } else {
-                    // 1.17+
-                    typeEnumChatFormat = (Class<? extends Enum>) Class.forName("net.minecraft.EnumChatFormat");
+                    if (!PacketAccessor.isParamsVersion()) {
+                        typeEnumChatFormat = (Class<? extends Enum>) Class.forName("net.minecraft.server." + PacketAccessor.VERSION + ".EnumChatFormat");
+                    } else {
+                        // 1.17+
+                        typeEnumChatFormat = (Class<? extends Enum>) Class.forName("net.minecraft.EnumChatFormat");
+                    }
+                    RESET_COLOR = Enum.valueOf(typeEnumChatFormat, "RESET");
                 }
-                Class<?> typeCraftChatMessage = Class.forName("org.bukkit.craftbukkit." + PacketAccessor.VERSION + ".util.CraftChatMessage");
+                Class<?> typeCraftChatMessage = Class.forName(PacketAccessor.CRAFTBUKKIT_PACKAGE + ".util.CraftChatMessage");
                 CraftChatMessage = typeCraftChatMessage.getMethod("fromString", String.class);
-                RESET_COLOR = Enum.valueOf(typeEnumChatFormat, "RESET");
             }
-        } catch (Exception e) {
-            e.printStackTrace();
+        } catch (Throwable t) {
+            if (PacketAccessor.INIT_ERROR == null) {
+                PacketAccessor.INIT_ERROR = t.getClass().getSimpleName() + ": " + t.getMessage();
+            }
+            t.printStackTrace();
         }
     }
 
@@ -46,13 +57,42 @@ public class PacketWrapper {
             throw new IllegalArgumentException("Method must be join or leave for player constructor");
         }
         this.param = param;
-        setupDefaults(name, param);
-        setupMembers(members);
+        if (PacketAccessor.INIT_ERROR != null) {
+            this.error = PacketAccessor.INIT_ERROR;
+            this.packet = null;
+            this.packetParams = null;
+            return;
+        }
+        if (PacketAccessor.isMojangMapped()) {
+            this.packet = null;
+            this.packetParams = null;
+            buildMojangPlayerPackets(name, param, members);
+        } else {
+            this.packet = PacketAccessor.createPacket();
+            this.packetParams = PacketAccessor.createPacketParams();
+            setupDefaults(name, param);
+            setupMembers(members);
+        }
     }
 
     @SuppressWarnings("unchecked")
     public PacketWrapper(String name, String prefix, String suffix, int param, Collection<?> players, boolean visible) {
         this.param = param;
+        if (PacketAccessor.INIT_ERROR != null) {
+            this.error = PacketAccessor.INIT_ERROR;
+            this.packet = null;
+            this.packetParams = null;
+            return;
+        }
+        if (PacketAccessor.isMojangMapped()) {
+            this.packet = null;
+            this.packetParams = null;
+            buildMojangTeamPacket(name, prefix, suffix, param, players, visible);
+            return;
+        }
+
+        this.packet = PacketAccessor.createPacket();
+        this.packetParams = PacketAccessor.createPacketParams();
         setupDefaults(name, param);
         if (param == 0 || param == 2) {
             try {
@@ -89,15 +129,15 @@ public class PacketWrapper {
 
                     if (!PacketAccessor.isParamsVersion()) {
                         PacketAccessor.TEAM_COLOR.set(packet, colorEnum == null ? RESET_COLOR : colorEnum);
-                        PacketAccessor.DISPLAY_NAME.set(packet, Array.get(CraftChatMessage.invoke(null, name), 0));
-                        PacketAccessor.PREFIX.set(packet, Array.get(CraftChatMessage.invoke(null, prefix), 0));
-                        PacketAccessor.SUFFIX.set(packet, Array.get(CraftChatMessage.invoke(null, suffix), 0));
+                        PacketAccessor.DISPLAY_NAME.set(packet, toComponent(name));
+                        PacketAccessor.PREFIX.set(packet, toComponent(prefix));
+                        PacketAccessor.SUFFIX.set(packet, toComponent(suffix));
                     } else {
                         // 1.17+
                         PacketAccessor.TEAM_COLOR.set(packetParams, colorEnum == null ? RESET_COLOR : colorEnum);
-                        PacketAccessor.DISPLAY_NAME.set(packetParams, Array.get(CraftChatMessage.invoke(null, name), 0));
-                        PacketAccessor.PREFIX.set(packetParams, Array.get(CraftChatMessage.invoke(null, prefix), 0));
-                        PacketAccessor.SUFFIX.set(packetParams, Array.get(CraftChatMessage.invoke(null, suffix), 0));
+                        PacketAccessor.DISPLAY_NAME.set(packetParams, toComponent(name));
+                        PacketAccessor.PREFIX.set(packetParams, toComponent(prefix));
+                        PacketAccessor.SUFFIX.set(packetParams, toComponent(suffix));
                     }
                 }
 
@@ -123,6 +163,101 @@ public class PacketWrapper {
                 error = e.getMessage();
             }
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void buildMojangPlayerPackets(String name, int param, List<String> members) {
+        if (members == null || members.isEmpty()) {
+            return;
+        }
+        try {
+            Object team = PacketAccessor.PLAYER_TEAM_CONSTRUCTOR.newInstance(PacketAccessor.EMPTY_SCOREBOARD, name);
+            Object action = param == 3 ? PacketAccessor.ACTION_ADD : PacketAccessor.ACTION_REMOVE;
+            for (String member : members) {
+                if (member != null) {
+                    mojangPackets.add(PacketAccessor.CREATE_PLAYER_PACKET.invoke(null, team, member, action));
+                }
+            }
+        } catch (Throwable t) {
+            error = t.getClass().getSimpleName() + ": " + t.getMessage();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void buildMojangTeamPacket(String name, String prefix, String suffix, int param, Collection<?> players, boolean visible) {
+        try {
+            Object team = PacketAccessor.PLAYER_TEAM_CONSTRUCTOR.newInstance(PacketAccessor.EMPTY_SCOREBOARD, name);
+            if (param == 1) {
+                mojangPackets.add(PacketAccessor.CREATE_REMOVE_PACKET.invoke(null, team));
+                return;
+            }
+
+            if (param == 0 || param == 2) {
+                String safePrefix = prefix != null ? prefix : "";
+                String safeSuffix = suffix != null ? suffix : "";
+                String color = ChatColor.getLastColors(safePrefix);
+                String colorCode = null;
+                Enum<?> colorEnum = null;
+
+                if (!color.isEmpty()) {
+                    colorCode = color.substring(color.length() - 1);
+                    ChatColor byChar = ChatColor.getByChar(colorCode);
+                    if (byChar != null) {
+                        String chatColor = byChar.name();
+                        if (chatColor.equalsIgnoreCase("MAGIC")) {
+                            chatColor = "OBFUSCATED";
+                        }
+                        colorEnum = Enum.valueOf(typeEnumChatFormat, chatColor);
+                    } else {
+                        colorCode = null;
+                    }
+                }
+
+                if (colorCode != null) {
+                    ChatColor byChar = ChatColor.getByChar(colorCode);
+                    if (byChar != null) {
+                        safeSuffix = byChar + safeSuffix;
+                    }
+                }
+
+                PacketAccessor.TEAM_SET_DISPLAY_NAME.invoke(team, toComponent(name));
+                PacketAccessor.TEAM_SET_PREFIX.invoke(team, toComponent(safePrefix));
+                PacketAccessor.TEAM_SET_SUFFIX.invoke(team, toComponent(safeSuffix));
+                PacketAccessor.TEAM_SET_COLOR.invoke(team, colorEnum == null ? RESET_COLOR : colorEnum);
+                PacketAccessor.TEAM_SET_ALLOW_FRIENDLY_FIRE.invoke(team, true);
+                PacketAccessor.TEAM_SET_SEE_FRIENDLY_INVISIBLES.invoke(team, false);
+                PacketAccessor.TEAM_SET_NAMETAG_VISIBILITY.invoke(team, visible ? PacketAccessor.VISIBILITY_ALWAYS : PacketAccessor.VISIBILITY_NEVER);
+                PacketAccessor.TEAM_SET_COLLISION_RULE.invoke(team, NametagHandler.DISABLE_PUSH_ALL_TAGS ? PacketAccessor.COLLISION_NEVER : PacketAccessor.COLLISION_ALWAYS);
+
+                if (param == 0 && players != null && !players.isEmpty()) {
+                    Collection<String> teamPlayers = (Collection<String>) PacketAccessor.TEAM_GET_PLAYERS.invoke(team);
+                    for (Object member : players) {
+                        if (member != null) {
+                            teamPlayers.add(member.toString());
+                        }
+                    }
+                }
+
+                mojangPackets.add(PacketAccessor.CREATE_ADD_OR_MODIFY_PACKET.invoke(null, team, param == 0));
+            }
+        } catch (Throwable t) {
+            error = t.getClass().getSimpleName() + ": " + t.getMessage();
+        }
+    }
+
+    private Object toComponent(String text) throws Exception {
+        String safe = text != null ? text : "";
+        Object components = CraftChatMessage.invoke(null, safe);
+        if (components != null && Array.getLength(components) > 0) {
+            Object first = Array.get(components, 0);
+            if (first != null) {
+                return first;
+            }
+        }
+        if (PacketAccessor.COMPONENT_EMPTY != null) {
+            return PacketAccessor.COMPONENT_EMPTY.invoke(null);
+        }
+        return null;
     }
 
     @SuppressWarnings("unchecked")
@@ -162,8 +297,8 @@ public class PacketWrapper {
 
     private void constructPacket() {
         try {
-            if (PacketAccessor.isParamsVersion()) {
-                // 1.17+
+            if (!PacketAccessor.isMojangMapped() && PacketAccessor.isParamsVersion()) {
+                // 1.17+ Spigot-mapped
                 PacketAccessor.PARAMS.set(packet, (param == 0 || param == 2) ? Optional.ofNullable(packetParams) : Optional.empty());
             }
         } catch (Exception e) {
@@ -172,11 +307,24 @@ public class PacketWrapper {
     }
 
     public void send() {
+        if (PacketAccessor.isMojangMapped()) {
+            Collection<? extends Player> online = Utils.getOnline();
+            for (Object mojangPacket : mojangPackets) {
+                PacketAccessor.sendPacket(online, mojangPacket);
+            }
+            return;
+        }
         constructPacket();
         PacketAccessor.sendPacket(Utils.getOnline(), packet);
     }
 
     public void send(Player player) {
+        if (PacketAccessor.isMojangMapped()) {
+            for (Object mojangPacket : mojangPackets) {
+                PacketAccessor.sendPacket(player, mojangPacket);
+            }
+            return;
+        }
         constructPacket();
         PacketAccessor.sendPacket(player, packet);
     }

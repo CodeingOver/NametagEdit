@@ -22,7 +22,8 @@ enum PacketData {
     v1_17("j", "b", "c", "i", "h", "g", "a", "f", "e", "d", "k"),
     v1_18("j", "b", "c", "i", "h", "g", "a", "f", "e", "d", "k"),
     v1_19("j", "b", "c", "i", "h", "g", "a", "f", "e", "d", "k"),
-    v1_20("j", "b", "c", "i", "h", "g", "a", "f", "e", "d", "k");
+    v1_20("j", "b", "c", "i", "h", "g", "a", "f", "e", "d", "k"),
+    v1_21("j", "b", "c", "i", "h", "g", "a", "f", "e", "d", "k");
 
     private final String members;
     private final String prefix;

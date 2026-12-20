@@ -43,7 +43,7 @@ public class NametagEdit extends JavaPlugin {
 
         version = VersionChecker.getBukkitVersion();
 
-        getLogger().info("Successfully loaded using bukkit version: " + version.name());
+        getLogger().info("Successfully loaded using bukkit version: " + (version != null ? version.name() : Bukkit.getBukkitVersion()));
 
         manager = new NametagManager(this);
         handler = new NametagHandler(this, manager);
@@ -73,7 +73,7 @@ public class NametagEdit extends JavaPlugin {
             api = new NametagAPI(handler, manager);
         }
 
-        if (version.name().startsWith("v1_8_"))
+        if (version != null && version.name().startsWith("v1_8_"))
             new InvisibilityTask().runTaskTimerAsynchronously(this, 100L, 20L);
     }
 

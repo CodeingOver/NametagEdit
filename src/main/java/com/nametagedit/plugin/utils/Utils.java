@@ -1,7 +1,6 @@
 package com.nametagedit.plugin.utils;
 
 import com.nametagedit.plugin.packets.VersionChecker;
-import org.apache.commons.lang.StringUtils;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.configuration.file.YamlConfiguration;
@@ -21,7 +20,12 @@ public class Utils {
     private static final Pattern hexPattern = Pattern.compile("&#([A-Fa-f0-9]{6})");
 
     public static String format(String[] text, int to, int from) {
-        return StringUtils.join(text, ' ', to, from).replace("'", "");
+        StringBuilder builder = new StringBuilder();
+        for (int i = to; i < from; i++) {
+            if (i > to) builder.append(' ');
+            if (text[i] != null) builder.append(text[i]);
+        }
+        return builder.toString().replace("'", "");
     }
 
     public static String deformat(String input) {
@@ -35,13 +39,17 @@ public class Utils {
     public static String format(String input, boolean limitChars) {
         String colored = color(input);
 
-        switch (VersionChecker.getBukkitVersion()) {
-            case v1_8_R1: case v1_8_R2: case v1_8_R3: case v1_9_R1: case v1_9_R2:
-            case v1_10_R1: case v1_11_R1: case v1_12_R1:
-                return limitChars && colored.length() > 16 ? colored.substring(0, 16) : colored;
-            default:
-                return limitChars && colored.length() > 256 ? colored.substring(0, 256) : colored;
+        VersionChecker.BukkitVersion bukkitVersion = VersionChecker.getBukkitVersion();
+        if (bukkitVersion != null) {
+            switch (bukkitVersion) {
+                case v1_8_R1: case v1_8_R2: case v1_8_R3: case v1_9_R1: case v1_9_R2:
+                case v1_10_R1: case v1_11_R1: case v1_12_R1:
+                    return limitChars && colored.length() > 16 ? colored.substring(0, 16) : colored;
+                default:
+                    return limitChars && colored.length() > 256 ? colored.substring(0, 256) : colored;
+            }
         }
+        return limitChars && colored.length() > 256 ? colored.substring(0, 256) : colored;
     }
 
     public static String color(String text) {
