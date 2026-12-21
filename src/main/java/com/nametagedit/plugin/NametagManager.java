@@ -2,12 +2,13 @@ package com.nametagedit.plugin;
 
 import com.nametagedit.plugin.api.data.FakeTeam;
 import com.nametagedit.plugin.packets.PacketWrapper;
+import com.nametagedit.plugin.utils.Utils;
 import lombok.AllArgsConstructor;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -67,30 +68,42 @@ public class NametagManager {
     }
 
     public FakeTeam reset(String player) {
-        return reset(player, decache(player));
+        return reset(player, false);
     }
 
-    private FakeTeam reset(String player, FakeTeam fakeTeam) {
+    public FakeTeam reset(String player, boolean excludePlayer) {
+        return reset(player, decache(player), excludePlayer ? player : null);
+    }
+
+    private FakeTeam reset(String player, FakeTeam fakeTeam, String excludedRecipient) {
         if (fakeTeam == null) {
             return null;
         }
 
         boolean removed;
+        List<String> remainingMembers;
         synchronized (fakeTeam.getMembers()) {
             removed = fakeTeam.getMembers().remove(player);
+            remainingMembers = new ArrayList<>(fakeTeam.getMembers());
         }
 
         if (removed) {
-            Player removing = Bukkit.getPlayerExact(player);
-            String resolvedName = removing != null ? removing.getName() : player;
-            boolean delete = removePlayerFromTeamPackets(fakeTeam, resolvedName);
+            Collection<Player> recipients = getRecipients(excludedRecipient);
+            boolean delete = remainingMembers.isEmpty();
 
-            plugin.debug(resolvedName + " was removed from " + fakeTeam.getName());
+            plugin.debug(player + " was removed from " + fakeTeam.getName());
             if (delete) {
-                removeTeamPackets(fakeTeam);
+                // Send METHOD_REMOVE (param=1) directly instead of METHOD_LEAVE (param=4).
+                // On 1.20.5–1.21.11, clients strictly disconnect with Network Protocol Error
+                // if METHOD_LEAVE arrives for a player whose client team state drifted.
+                removeTeamPackets(fakeTeam, recipients);
                 TEAMS.remove(fakeTeam.getName());
                 FakeTeam.removeCreatedTeamName(fakeTeam.getName());
                 plugin.debug("FakeTeam " + fakeTeam.getName() + " has been deleted. Size: " + TEAMS.size());
+            } else {
+                // Safely rebuild the team with remaining members instead of sending METHOD_LEAVE.
+                removeTeamPackets(fakeTeam, recipients);
+                addTeamPackets(fakeTeam, remainingMembers, recipients);
             }
         }
 
@@ -137,43 +150,41 @@ public class NametagManager {
             synchronized (fakeTeam.getMembers()) {
                 membersSnapshot = new ArrayList<>(fakeTeam.getMembers());
             }
+            if (membersSnapshot.isEmpty()) {
+                continue;
+            }
             new PacketWrapper(fakeTeam.getName(), fakeTeam.getPrefix(), fakeTeam.getSuffix(), 0, membersSnapshot, fakeTeam.isVisible()).send(player);
         }
     }
 
     void reset() {
         for (FakeTeam fakeTeam : new ArrayList<>(TEAMS.values())) {
-            List<String> membersSnapshot;
-            synchronized (fakeTeam.getMembers()) {
-                membersSnapshot = new ArrayList<>(fakeTeam.getMembers());
-            }
-            if (!membersSnapshot.isEmpty()) {
-                removePlayerFromTeamPackets(fakeTeam, membersSnapshot);
-            }
-            removeTeamPackets(fakeTeam);
+            removeTeamPackets(fakeTeam, getRecipients(null));
             FakeTeam.removeCreatedTeamName(fakeTeam.getName());
         }
         CACHED_FAKE_TEAMS.clear();
         TEAMS.clear();
     }
 
+    private Collection<Player> getRecipients(String excludedPlayer) {
+        List<Player> online = Utils.getOnline();
+        if (excludedPlayer == null) {
+            return online;
+        }
+        List<Player> filtered = new ArrayList<>(online.size());
+        for (Player player : online) {
+            if (player != null && !player.getName().equals(excludedPlayer)) {
+                filtered.add(player);
+            }
+        }
+        return filtered;
+    }
+
     // ==============================================================
     // Below are private methods to construct a new Scoreboard packet
     // ==============================================================
-    private void removeTeamPackets(FakeTeam fakeTeam) {
-        new PacketWrapper(fakeTeam.getName(), fakeTeam.getPrefix(), fakeTeam.getSuffix(), 1, new ArrayList<>(), fakeTeam.isVisible()).send();
-    }
-
-    private boolean removePlayerFromTeamPackets(FakeTeam fakeTeam, String... players) {
-        return removePlayerFromTeamPackets(fakeTeam, Arrays.asList(players));
-    }
-
-    private boolean removePlayerFromTeamPackets(FakeTeam fakeTeam, List<String> players) {
-        new PacketWrapper(fakeTeam.getName(), 4, players).send();
-        synchronized (fakeTeam.getMembers()) {
-            fakeTeam.getMembers().removeAll(players);
-            return fakeTeam.getMembers().isEmpty();
-        }
+    private void removeTeamPackets(FakeTeam fakeTeam, Collection<Player> recipients) {
+        new PacketWrapper(fakeTeam.getName(), fakeTeam.getPrefix(), fakeTeam.getSuffix(), 1, new ArrayList<>(), fakeTeam.isVisible()).send(recipients);
     }
 
     private void addTeamPackets(FakeTeam fakeTeam) {
@@ -181,7 +192,14 @@ public class NametagManager {
         synchronized (fakeTeam.getMembers()) {
             membersSnapshot = new ArrayList<>(fakeTeam.getMembers());
         }
-        new PacketWrapper(fakeTeam.getName(), fakeTeam.getPrefix(), fakeTeam.getSuffix(), 0, membersSnapshot, fakeTeam.isVisible()).send();
+        addTeamPackets(fakeTeam, membersSnapshot, getRecipients(null));
+    }
+
+    private void addTeamPackets(FakeTeam fakeTeam, List<String> membersSnapshot, Collection<Player> recipients) {
+        if (membersSnapshot.isEmpty()) {
+            return;
+        }
+        new PacketWrapper(fakeTeam.getName(), fakeTeam.getPrefix(), fakeTeam.getSuffix(), 0, membersSnapshot, fakeTeam.isVisible()).send(recipients);
     }
 
     private void addPlayerToTeamPackets(FakeTeam fakeTeam, String player) {

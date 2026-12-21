@@ -129,7 +129,7 @@ public class NametagHandler implements Listener {
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
         removePlayerData(event.getPlayer().getUniqueId());
-        nametagManager.reset(event.getPlayer().getName());
+        nametagManager.reset(event.getPlayer().getName(), true);
     }
 
     /**

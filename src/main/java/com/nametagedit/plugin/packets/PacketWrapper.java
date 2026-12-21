@@ -307,15 +307,21 @@ public class PacketWrapper {
     }
 
     public void send() {
+        send(Utils.getOnline());
+    }
+
+    public void send(Collection<? extends Player> players) {
+        if (players == null || players.isEmpty()) {
+            return;
+        }
         if (PacketAccessor.isMojangMapped()) {
-            Collection<? extends Player> online = Utils.getOnline();
             for (Object mojangPacket : mojangPackets) {
-                PacketAccessor.sendPacket(online, mojangPacket);
+                PacketAccessor.sendPacket(players, mojangPacket);
             }
             return;
         }
         constructPacket();
-        PacketAccessor.sendPacket(Utils.getOnline(), packet);
+        PacketAccessor.sendPacket(players, packet);
     }
 
     public void send(Player player) {
